@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>Quiz Police Municipale de Paris</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+body {
+  font-family:"Segoe UI", Arial, sans-serif;
+  background:linear-gradient(135deg,#0f2027,#203a43,#2c5364);
+  color:#fff; display:flex; justify-content:center; align-items:center;
+  min-height:100vh; padding:20px;
+}
+.container {
+  background:#ffffff15; backdrop-filter:blur(10px);
+  padding:30px; border-radius:20px; width:100%; max-width:650px;
+  box-shadow:0 8px 25px rgba(0,0,0,0.4); text-align:center;
+  border:2px solid #00bfff;
+}
+h1,h2,h3{margin-bottom:15px;font-weight:600}
+h1{font-size:2rem;color:#00bfff;text-transform:uppercase}
+h2{font-size:1.5rem} h3{font-size:1.2rem;color:#ddd}
+input[type="text"]{width:90%;padding:12px;margin:8px 0;border:none;border-radius:10px;outline:none;font-size:1rem}
+button{background:#00bfff;color:#fff;border:none;padding:12px 25px;border-radius:12px;font-size:1rem;font-weight:bold;margin-top:15px;cursor:pointer;transition:.3s}
+button:hover{background:#0099cc}
+.question{margin:20px 0;text-align:left}
+label{display:block;margin:8px 0;background:#ffffff20;padding:12px;border-radius:8px;cursor:pointer;transition:.3s;font-weight:500}
+input[type="radio"]{margin-right:8px}
+label:hover{background:#00bfff35}
+#resultText{font-size:1.3rem;margin:20px 0;font-weight:bold}
+.small-muted{font-size:.9rem;color:#aaa}
+.progress{margin-top:8px;font-size:.95rem;color:#ddd}
+</style>
+</head>
+<body>
+<div class="container">
+
+  <!-- Start -->
+  <div id="startPage">
+    <h1>🚓 Police Municipale de Paris</h1>
+    <h3>Veuillez entrer vos informations avant de commencer le test</h3>
+    <form id="infoForm">
+      <input type="text" id="nom" placeholder="Nom" required><br>
+      <input type="text" id="prenom" placeholder="Prénom" required><br>
+      <input type="text" id="rio" placeholder="RIO" required><br>
+      <button type="submit">Commencer le test</button>
+    </form>
+  </div>
+
+  <!-- Quiz -->
+  <div id="quizPage" style="display:none;">
+    <h2>Questionnaire Officiel</h2>
+    <div class="progress" id="progressTxt"></div>
+    <div id="questionContainer"></div>
+    <button id="nextBtn" style="display:none;">Valider</button>
+  </div>
+
+  <!-- Result -->
+  <div id="resultPage" style="display:none;">
+    <h2>Résultat</h2>
+    <p id="resultText"></p>
+    <p class="small-muted">📤 Résultat automatiquement transmis au service.</p>
+  </div>
+
+</div>
+
+<script type="module">
+/* ---------------- Firebase ---------------- */
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.1.0/firebase-app.js";
+import { getDatabase, ref, push, set, child } from "https://www.gstatic.com/firebasejs/12.1.0/firebase-database.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyAMQZBq9jzu4Auyl2y_ODhg6hbz7AKsRo4",
+  authDomain: "quizz-74de7.firebaseapp.com",
+  projectId: "quizz-74de7",
+  storageBucket: "quizz-74de7.firebasestorage.app",
+  messagingSenderId: "348596316158",
+  appId: "1:348596316158:web:6d8c98c077bceeb9eac2af",
+  databaseURL: "https://quizz-74de7-default-rtdb.firebaseio.com"
+};
+const app = initializeApp(firebaseConfig);
+const db = getDatabase(app);
+
+/* --------------- Données quiz --------------- */
+const questions = [
+  { q: "Le LBD est-il autorisé en Victor ou BMU ?", options: ["Oui","Non"], answer:"Non" },
+  { q: "Combien de véhicules minimum pour sortir la BMU ?", options:["1","2","3"], answer:"2" },
+  { q: "Combien de temps max dure une pause ?", options:["10 min","20 min","30 min"], answer:"20 min" },
+  { q: "Un agent absent >2 jours doit-il justifier ?", options:["Oui","Non"], answer:"Oui" },
+  { q: "Peut-on prendre une Cinq C. SW en Victor ?", options:["Oui","Non"], answer:"Non" },
+  { q: "Grade requis pour Pôle Judiciaire ?", options:["Adjoint","Gardien Titulaire","Capitaine"], answer:"Gardien Titulaire" },
+  { q: "Peut-on partir seul même si d’autres agents présents ?", options:["Oui","Non"], answer:"Non" },
+  { q: "Combien de véhicules en vacation pour BMU ?", options:["1","2","4"], answer:"1" },
+  { q: "Absences non justifiées entraînent-elles sanctions ?", options:["Oui","Non"], answer:"Oui" },
+  { q: "Faut-il respecter les autres FDO (GN/PN) ?", options:["Oui","Non"], answer:"Oui" }
+];
+
+/* --------------- État --------------- */
+let sessionRef = null;     // ref /quizSessions/{sessionId}
+let nom="", prenom="", rio="";
+let currentQuestion = 0;
+let score = 0;
+
+/* --------------- DOM --------------- */
+const startPage = document.getElementById("startPage");
+const quizPage = document.getElementById("quizPage");
+const resultPage = document.getElementById("resultPage");
+const questionContainer = document.getElementById("questionContainer");
+const nextBtn = document.getElementById("nextBtn");
+const resultText = document.getElementById("resultText");
+const progressTxt = document.getElementById("progressTxt");
+
+/* --------------- Utils Firebase --------------- */
+function nowISO(){ return new Date().toISOString(); }
+
+function logEvent(event, extra = {}) {
+  if(!sessionRef) return;
+  const evRef = push(child(sessionRef, "events"));
+  set(evRef, { nom, prenom, rio, event, timestamp: nowISO(), ...extra });
+}
+
+function pushAnswer(payload){
+  if(!sessionRef) return;
+  const ansRef = push(child(sessionRef, "answers"));
+  return set(ansRef, payload);
+}
+
+/* --------------- Formulaire d'info --------------- */
+document.getElementById("infoForm").addEventListener("submit", async (e)=>{
+  e.preventDefault();
+  nom = document.getElementById("nom").value.trim();
+  prenom = document.getElementById("prenom").value.trim();
+  rio = document.getElementById("rio").value.trim();
+  if(!nom || !prenom || !rio){ alert("Merci de remplir toutes les informations."); return; }
+
+  // Crée une session propre dans Firebase
+  const rootRef = ref(db, "quizSessions");
+  sessionRef = push(rootRef); // génère sessionId unique
+  await set(child(sessionRef, "info"), {
+    nom, prenom, rio,
+    startedAt: nowISO(),
+    totalQuestions: questions.length
+  });
+  logEvent("Démarrage du quiz");
+
+  // UI
+  startPage.style.display="none";
+  quizPage.style.display="block";
+  showQuestion();
+});
+
+/* --------------- Affichage question --------------- */
+function showQuestion(){
+  if(currentQuestion >= questions.length) return endQuiz();
+
+  const q = questions[currentQuestion];
+  progressTxt.textContent = `Question ${currentQuestion + 1} / ${questions.length}`;
+
+  questionContainer.innerHTML = `
+    <div class="question">
+      <h3>${q.q}</h3>
+      ${q.options.map(opt => `
+        <label>
+          <input type="radio" name="answer" value="${opt}">
+          ${opt}
+        </label>
+      `).join("")}
+    </div>
+  `;
+  nextBtn.style.display = "block";
+}
+
+/* --------------- Validation + envoi auto --------------- */
+nextBtn.addEventListener("click", async ()=>{
+  const selected = document.querySelector("input[name='answer']:checked");
+  if(!selected){ alert("❗ Vous devez sélectionner une réponse."); return; }
+
+  const userAnswer = selected.value;
+  const correctAnswer = questions[currentQuestion].answer;
+  const correct = userAnswer === correctAnswer;
+  if(correct) score++;
+
+  // Envoi clair dans Firebase, rangé par session
+  await pushAnswer({
+    index: currentQuestion,
+    question: questions[currentQuestion].q,
+    givenAnswer: userAnswer,
+    correctAnswer: correctAnswer,
+    correct: correct,
+    timestamp: nowISO()
+  });
+  logEvent("Réponse enregistrée", {
+    index: currentQuestion,
+    givenAnswer: userAnswer,
+    correct
+  });
+
+  // Question suivante
+  currentQuestion++;
+  if(currentQuestion < questions.length){
+    showQuestion();
+  } else {
+    endQuiz();
+  }
+});
+
+/* --------------- Fin du quiz --------------- */
+async function endQuiz(){
+  quizPage.style.display="none";
+  resultPage.style.display="block";
+
+  const msg = score >= 7
+    ? `✅ Bravo ${prenom}, vous avez réussi ! Score : ${score}/${questions.length}`
+    : `❌ Désolé ${prenom}, échec. Score : ${score}/${questions.length}`;
+  resultText.textContent = msg;
+
+  // Résumé clair en base
+  if(sessionRef){
+    await set(child(sessionRef, "summary"), {
+      score,
+      total: questions.length,
+      passed: score >= 7,
+      finishedAt: nowISO()
+    });
+    logEvent("Quiz terminé", { score, total: questions.length, passed: score >= 7 });
+  }
+}
+
+/* --------------- Logs de navigation --------------- */
+// fermeture / rafraîchissement
+window.addEventListener("beforeunload", () => {
+  logEvent("Page fermée ou rafraîchie", { index: currentQuestion });
+});
+
+// changement de visibilité (onglet)
+document.addEventListener("visibilitychange", () => {
+  logEvent(document.visibilityState === "hidden" ? "Onglet caché" : "Onglet visible", { index: currentQuestion });
+});
+
+// fenêtre active / inactive
+window.addEventListener("blur", () => logEvent("Fenêtre non active", { index: currentQuestion }));
+window.addEventListener("focus", () => logEvent("Fenêtre active", { index: currentQuestion }));
+</script>
+</body>
+</html>
